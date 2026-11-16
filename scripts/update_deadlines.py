@@ -36,6 +36,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -319,6 +320,16 @@ def dedupe(rows: list[Row]) -> None:
             seen[key] = r
 
 
+def identity(name: str, date: str, url: str) -> set[tuple]:
+    """Keys under which two rows count as the same deadline: the same name
+    ignoring the co-location ("CADE 2027 @ FSCD" = "CADE 2027 @ FSCD-CADE"),
+    or the same site, date and kind (abstract or paper)."""
+    base = re.sub(r"\s*@.*$", "", name).lower()
+    base = " ".join(re.sub(r"[^a-z0-9]+", " ", base).split())
+    host = urlsplit(url).netloc.lower().removeprefix("www.")
+    return {("name", base), ("site", host, date, "abstract" in name.lower())}
+
+
 # --------------------------------------------------------------------------
 # Claude fallback
 # --------------------------------------------------------------------------
@@ -436,8 +447,28 @@ def main() -> None:
     if not args.no_claude:
         ask_claude(todo, args.today)
 
-    changed = [r for r in todo if r.new]
+    # Drop passed rows whose next edition is already listed (e.g. added by hand),
+    # instead of turning them into a duplicate of it.
+    todo_ids = {id(r) for r in todo}
+    taken = set().union(*(identity(r.name, r.date, r.url)
+                          for r in rows if id(r) not in todo_ids or not r.new))
+    dropped = []
+    for r in todo:
+        if not r.new:
+            continue
+        keys = identity(r.new["name"], r.new["date"], r.new["url"])
+        if keys & taken:
+            dropped.append(r)
+        else:
+            taken |= keys
+    dropped_ids = {id(r) for r in dropped}
+    rows = [r for r in rows if id(r) not in dropped_ids]
+
+    changed = [r for r in todo if r.new and id(r) not in dropped_ids]
     print()
+    for r in dropped:
+        print(f"[removed] {r.name} ({r.date}): next edition {r.new['name']} "
+              f"({r.new['date']}) is already listed")
     for r in changed:
         n = r.new
         print(f"[{n['source']}] {r.name} ({r.date}) -> {n['name']} ({n['date']}, "
@@ -449,10 +480,11 @@ def main() -> None:
         if not r.new:
             print(f"[unchanged] {r.name} ({r.date}): {'; '.join(r.notes) or 'no info'}")
 
-    if changed and not args.dry_run:
+    if (changed or dropped) and not args.dry_run:
         HTML_FILE.write_text(dump(html, rows))
-        print(f"\nUpdated {len(changed)} row(s) in {HTML_FILE.name}.")
-    elif changed:
+        print(f"\nUpdated {len(changed)} row(s), removed {len(dropped)} "
+              f"in {HTML_FILE.name}.")
+    elif changed or dropped:
         print("\n(dry run, file not written)")
 
 
