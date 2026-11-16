@@ -1,0 +1,6 @@
+[Unit]
+Description=Update conference deadlines and push
+
+[Service]
+Type=oneshot
+ExecStart=/home/timon/Dokumente/2areas/research/timon999.github.io/scripts/weekly_update.sh

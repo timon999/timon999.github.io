@@ -1,0 +1,13 @@
+[Unit]
+Description=Weekly conference deadline update
+# Only run while the desktop session (and its ssh-agent keys) is up.
+PartOf=graphical-session.target
+
+[Timer]
+OnCalendar=Mon 09:00
+# Catch up at the next login if the machine was off / logged out.
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=graphical-session.target
