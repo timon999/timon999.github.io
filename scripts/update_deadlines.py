@@ -23,6 +23,9 @@ Usage:
   uv run scripts/update_deadlines.py --dry-run    # only show what would change
   uv run scripts/update_deadlines.py --no-claude  # heuristics only
   uv run scripts/update_deadlines.py --only CSF   # only rows whose name contains CSF
+
+Inside a sandbox that hides parent directories, add `--no-config` to `uv run`
+(uv otherwise fails reading a .python-version file further up).
 """
 from __future__ import annotations
 
@@ -31,6 +34,7 @@ import csv
 import datetime as dt
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -48,10 +52,18 @@ CSV_RE = re.compile(
 FIELDS = ["name", "tier", "date", "location", "url"]
 
 CLAUDE_CMD = [
-    "nono", "run", "--profile", "claude-elan", "--allow-cwd", "--",
     "claude", "-p", "--model", "sonnet",
     "--allowedTools", "WebFetch", "WebSearch",
 ]
+NONO_PREFIX = ["nono", "run", "--profile", "claude-elan", "--allow-cwd", "--"]
+
+
+def claude_cmd() -> list[str]:
+    """Run Claude inside nono, unless we already are in a nono sandbox
+    (e.g. started from a Claude Code session): nono can't be nested."""
+    if os.environ.get("NONO_CAP_FILE"):
+        return CLAUDE_CMD
+    return NONO_PREFIX + CLAUDE_CMD
 
 # A next-year deadline should land roughly a year after the old one.
 MIN_SHIFT, MAX_SHIFT = 270, 460
@@ -370,7 +382,7 @@ def ask_claude(rows: list[Row], today: dt.date) -> None:
     print(f"\nAsking Claude about {len(rows)} entr{'y' if len(rows) == 1 else 'ies'}...",
           file=sys.stderr)
     try:
-        res = subprocess.run(CLAUDE_CMD, input=prompt, capture_output=True,
+        res = subprocess.run(claude_cmd(), input=prompt, capture_output=True,
                              text=True, timeout=1800)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"Claude fallback failed: {e}", file=sys.stderr)
