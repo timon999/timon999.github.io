@@ -40,7 +40,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -309,12 +309,36 @@ def heuristic(row: Row, client: httpx.Client) -> None:
         return
     d = pick(row, candidates(html))
     if d is None:
-        row.notes.append(f"no plausible deadline found on {final_url}")
+        # Deadlines often live on a separate CFP / important-dates page.
+        for sub in cfp_links(final_url, html):
+            got = fetch(client, sub)
+            if got and (d := pick(row, candidates(got[1]))):
+                url = sub
+                break
+    if d is None:
+        row.notes.append(f"no plausible deadline found on {final_url} or its CFP pages")
         return
     row.new = {
         "name": next_name(row, year), "tier": row.tier, "date": d.isoformat(),
         "location": "", "url": url, "source": "heuristic",
     }
+
+
+CFP_LINK = re.compile(r"call\s*for\s*(papers|submissions|contributions)|\bcfp\b|"
+                      r"important\s*dates|submission", re.I)
+
+
+def cfp_links(base: str, html: str, limit: int = 3) -> list[str]:
+    """Same-site links that look like a call for papers or important dates."""
+    host = urlsplit(base).netloc
+    out: list[str] = []
+    for a in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+        if not CFP_LINK.search(a.get_text(" ", strip=True) + " " + a["href"]):
+            continue
+        link = urljoin(base, a["href"]).split("#")[0]
+        if urlsplit(link).netloc == host and link != base and link not in out:
+            out.append(link)
+    return out[:limit]
 
 
 def dedupe(rows: list[Row]) -> None:
